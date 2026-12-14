@@ -57,8 +57,13 @@ def rates_for(model: str, prompt_tokens: int) -> tuple[float, float]:
     - Nếu model có trong LONG_CONTEXT và prompt_tokens VƯỢT threshold (>, không phải >=)
       thì dùng giá long-context cho cả input và output.
     """
-    # TODO 1
-    raise NotImplementedError("TODO 1: rates_for")
+    if model not in PRICES:
+        raise ValueError(f"Unknown model: {model}")
+    base = PRICES[model]
+    long = LONG_CONTEXT.get(model)
+    if long is not None and prompt_tokens > long["threshold"]:
+        return long["input"], long["output"]
+    return base["input"], base["output"]
 
 
 def request_cost(model: str, usage: Usage, ttl: str = "5m", batch: bool = False) -> float:
@@ -72,14 +77,20 @@ def request_cost(model: str, usage: Usage, ttl: str = "5m", batch: bool = False)
     Tất cả chia MTOK. Nếu batch=True thì nhân BATCH_DISCOUNT.
     Gợi ý: lấy giá bằng rates_for(model, usage.prompt_tokens).
     """
-    # TODO 2
-    raise NotImplementedError("TODO 2: request_cost")
+    input_rate, output_rate = rates_for(model, usage.prompt_tokens)
+    write_mult = CACHE_WRITE_MULT[ttl]
+    read_mult = CACHE_READ_MULT[model]
+    cost = (usage.uncached_input * input_rate
+            + usage.cache_write * input_rate * write_mult
+            + usage.cache_read * input_rate * read_mult
+            + (usage.output + usage.reasoning) * output_rate) / MTOK
+    return cost * (BATCH_DISCOUNT if batch else 1.0)
 
 
 def ticket_cost(ticket: Ticket) -> float:
     """Tổng cost của một ticket = mọi model call + tool cost + human escalation cost."""
-    # TODO 3
-    raise NotImplementedError("TODO 3: ticket_cost")
+    return (sum(request_cost(model, usage) for model, usage in ticket.calls)
+            + ticket.tool_cost_usd + ticket.human_escalation_cost_usd)
 
 
 def cost_per_resolved_ticket(tickets: list[Ticket]) -> float:
@@ -87,8 +98,10 @@ def cost_per_resolved_ticket(tickets: list[Ticket]) -> float:
 
     Không có ticket nào resolved -> trả về float("inf").
     """
-    # TODO 4
-    raise NotImplementedError("TODO 4: cost_per_resolved_ticket")
+    resolved = sum(t.resolved_by_agent for t in tickets)
+    if not resolved:
+        return float("inf")
+    return sum(ticket_cost(t) for t in tickets) / resolved
 
 
 # ----------------------------------------------------------------------------
